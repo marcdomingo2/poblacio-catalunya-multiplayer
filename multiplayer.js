@@ -25,11 +25,13 @@
   const roundResultsInFlight = new Set();
   const roundResultRetryTimers = new Map();
   const roundResultRetryCounts = new Map();
-  // Evita repetir la recàrrega d'estat cada segon un cop expira una ronda.
-  // Es marca per ID de ronda, no segons el text del comptador.
-  const expiredRoundRefreshes = new Set();
-  const MAX_RESULT_RETRIES = 20;
-  const RESULT_RETRY_DELAY_MS = 1500;
+  // Controla la freqüència de les consultes d'estat després d'una expiració.
+  // Es basa en el temps absolut del servidor (ends_at), no en el text del comptador.
+  const expiredStateRefreshAt = new Map();
+  // Reintents persistents: Safari pot suspendre/reduir timers en segon pla.
+  // Quan la pestanya torna a ser visible, els reintents s'acceleren de nou.
+  const RESULT_RETRY_INITIAL_DELAY_MS = 1500;
+  const RESULT_RETRY_MAX_DELAY_MS = 10000;
 
   function message(el, text, kind = '') {
     el.textContent = text;
@@ -235,9 +237,7 @@
       const retryCount = roundResultRetryCounts.get(round.id) || 0;
       truth.textContent = actual !== undefined
         ? `Població real de la figura: ${fmt.format(actual)} habitants.`
-        : retryCount > MAX_RESULT_RETRIES
-          ? 'No s’han pogut carregar els resultats del servidor. Les estimacions i puntuacions dels jugadors es mostren igualment.'
-          : 'Població real: carregant resultats…';
+        : 'Població real: carregant resultats del servidor…';
       section.appendChild(truth);
 
       const submissions = state.subs
@@ -307,18 +307,24 @@
       const attempts = (roundResultRetryCounts.get(roundId) || 0) + 1;
       roundResultRetryCounts.set(roundId, attempts);
 
-      if (attempts <= MAX_RESULT_RETRIES && room && room.id === roomId) {
+      if (room && room.id === roomId) {
+        // Reintenta indefinidament amb una espera limitada. Això evita que una
+        // diferència entre el rellotge del dispositiu i el servidor, o un
+        // timer suspès per Safari, deixi els resultats bloquejats.
+        const delay = Math.min(
+          RESULT_RETRY_INITIAL_DELAY_MS * Math.pow(1.5, Math.max(0, attempts - 1)),
+          RESULT_RETRY_MAX_DELAY_MS
+        );
         const timer = setTimeout(() => {
           roundResultRetryTimers.delete(roundId);
           const currentRound = state?.rounds?.find(r => r.id === roundId);
           if (room && room.id === roomId && currentRound && new Date(currentRound.ends_at).getTime() <= Date.now()) {
             fetchRoundResult(currentRound);
           }
-        }, RESULT_RETRY_DELAY_MS);
+        }, delay);
         roundResultRetryTimers.set(roundId, timer);
-      } else {
-        renderRoundResultsHistory();
       }
+      renderRoundResultsHistory();
     } finally {
       roundResultsInFlight.delete(roundId);
     }
@@ -455,15 +461,20 @@
 
       if (remaining <= 0) {
         // Actualitza immediatament els controls: el botó de la ronda següent
-        // no ha de dependre d'una recàrrega manual ni del text del comptador.
+        // no depèn de Realtime ni d'un refresc manual.
         updateRoundControls(round, state.players, state.subs);
 
-        // Un cop per ronda, refresca les dades de Supabase. Aquesta crida també
-        // activa scheduleExpiredRoundResults() i la consulta de la població real.
-        if (!expiredRoundRefreshes.has(round.id)) {
-          expiredRoundRefreshes.add(round.id);
+        // Demana directament la població real. fetchRoundResult manté els
+        // reintents fins que el servidor confirma que la ronda ha acabat.
+        fetchRoundResult(round);
+
+        // Refresca les respostes i l'estat de la sala com a màxim cada 5 s,
+        // en lloc de fer una única consulta que podria perdre's a Safari.
+        const lastRefresh = expiredStateRefreshAt.get(round.id) || 0;
+        if (Date.now() - lastRefresh >= 5000) {
+          expiredStateRefreshAt.set(round.id, Date.now());
           loadState().catch(error => {
-            expiredRoundRefreshes.delete(round.id);
+            expiredStateRefreshAt.delete(round.id);
             console.error('No s’ha pogut actualitzar l’estat en acabar la ronda:', error);
           });
         }
@@ -475,6 +486,47 @@
     tick();
     timerHandle = setInterval(tick, 1000);
   }
+
+  // Safari pot suspendre timers i connexions de xarxa quan la pestanya queda
+  // en segon pla. En tornar-hi, comprovem immediatament l'hora absoluta de
+  // finalització i reprenem la consulta dels resultats sense recarregar la pàgina.
+  function refreshAfterPageResume() {
+    if (!room || !state || document.visibilityState === 'hidden') return;
+
+    const now = Date.now();
+    const expiredRounds = state.rounds.filter(round =>
+      Number.isFinite(new Date(round.ends_at).getTime()) &&
+      new Date(round.ends_at).getTime() <= now
+    );
+
+    for (const round of expiredRounds) {
+      const pendingTimer = roundResultRetryTimers.get(round.id);
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        roundResultRetryTimers.delete(round.id);
+      }
+      fetchRoundResult(round);
+    }
+
+    const currentRound = state.rounds.find(round => round.round_number === room.current_round);
+    if (room.status === 'active' && currentRound && new Date(currentRound.ends_at).getTime() <= now) {
+      updateRoundControls(currentRound, state.players, state.subs);
+      const lastRefresh = expiredStateRefreshAt.get(currentRound.id) || 0;
+      if (now - lastRefresh >= 1500) {
+        expiredStateRefreshAt.set(currentRound.id, now);
+        loadState().catch(error => {
+          expiredStateRefreshAt.delete(currentRound.id);
+          console.error('No s’ha pogut recuperar l’estat en tornar a la pestanya:', error);
+        });
+      }
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refreshAfterPageResume();
+  });
+  window.addEventListener('pageshow', refreshAfterPageResume);
+  window.addEventListener('focus', refreshAfterPageResume);
 
   function subscribe() {
     if (channel) client.removeChannel(channel);
@@ -492,6 +544,7 @@
     roundResultRetryCounts.clear();
     roundResultsInFlight.clear();
     roundActualPopulations.clear();
+    expiredStateRefreshAt.clear();
   }
 
   async function enter(result) {
