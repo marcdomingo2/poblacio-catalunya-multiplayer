@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ca">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Població Catalunya — Multijugador</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+</head>
+<body>
+<header><div class="brand"><p class="eyebrow">JOC GEOGRÀFIC · MULTIJUGADOR</p><h1>Població Catalunya</h1><p>5 rondes · 60 minuts per ronda · una figura compartida per a tothom</p></div><div class="header-meta" id="connection-status">Connectant…</div></header>
+<main>
+  <section id="entry-panel" class="panel entry-panel">
+    <h2>Uneix-te a una partida</h2>
+    <div class="entry-grid">
+      <form id="create-form" class="entry-card"><h3>Crea una sala</h3><label for="create-name">El teu nom</label><input id="create-name" maxlength="24" required placeholder="Nom del jugador"><button type="submit">Crear sala</button></form>
+      <form id="join-form" class="entry-card"><h3>Entra en una sala</h3><label for="join-name">El teu nom</label><input id="join-name" maxlength="24" required placeholder="Nom del jugador"><label for="join-code">Codi de sala</label><input id="join-code" maxlength="8" required placeholder="Ex. CAT-4821" autocapitalize="characters"><button type="submit">Unir-me</button></form>
+    </div><p id="entry-message" class="message" aria-live="polite"></p>
+  </section>
+
+  <section id="game-panel" class="hidden">
+    <div class="room-bar panel"><div><p class="eyebrow">SALA DE JOC</p><strong id="room-code">—</strong><span id="room-state" class="muted"></span></div><div><button id="copy-code" class="secondary" type="button">Copiar codi</button><button id="leave-room" class="secondary" type="button">Sortir</button></div></div>
+    <div class="game-layout">
+      <section class="map-panel"><div id="map"></div><div id="map-note" class="map-note">Esperant que comenci la partida…</div></section>
+      <aside class="side-column">
+        <section class="panel"><p class="eyebrow">JUGADORS</p><div id="players-list" class="players-list">—</div><p id="host-note" class="muted small"></p><button id="start-round" type="button" class="full hidden">Començar la ronda 1</button></section>
+        <section class="panel" id="round-panel"><p class="eyebrow">PARTIDA</p><h2 id="round-title">Sala d'espera</h2><div id="shape-name" class="shape-name">Encara no ha començat</div><p id="shape-description" class="muted">El creador de la sala començarà la primera ronda quan tothom estigui preparat.</p><div class="timer-wrap"><span class="muted small">Temps restant</span><strong id="timer">—</strong></div>
+          <form id="answer-form" class="answer-form hidden"><label for="population-guess">Quants habitants creus que hi ha?</label><input id="population-guess" type="number" min="0" step="1" required placeholder="Ex. 25000"><button id="submit-answer" class="full" type="submit">Enviar resposta</button></form>
+          <p id="answer-status" class="message" aria-live="polite"></p><p id="round-truth" class="truth"></p><button id="advance-round" class="full hidden" type="button">Començar la ronda següent</button>
+        </section>
+        <section class="panel"><p class="eyebrow">CLASSIFICACIÓ</p><h2 id="leaderboard-title">Puntuació acumulada</h2><div id="leaderboard" class="leaderboard"><p class="muted">Les puntuacions apareixeran quan comenci la partida.</p></div></section>
+        <section class="notice">Les puntuacions utilitzen la població publicada d'Idescat 2025. Les cel·les suprimides no es poden comptar; per tant, la població estimada pot ser inferior a la real.</section>
+      </aside>
+    </div>
+  </section>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="supabase-config.js"></script>
+<script src="multiplayer.js"></script>
+</body></html>
