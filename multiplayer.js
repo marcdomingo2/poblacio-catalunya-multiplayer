@@ -25,6 +25,9 @@
   const roundResultsInFlight = new Set();
   const roundResultRetryTimers = new Map();
   const roundResultRetryCounts = new Map();
+  // Evita repetir la recàrrega d'estat cada segon un cop expira una ronda.
+  // Es marca per ID de ronda, no segons el text del comptador.
+  const expiredRoundRefreshes = new Set();
   const MAX_RESULT_RETRIES = 20;
   const RESULT_RETRY_DELAY_MS = 1500;
 
@@ -418,6 +421,9 @@
       $('advance-round').textContent = round.round_number === 5
         ? 'Finalitzar partida i veure el guanyador'
         : 'Començar la ronda següent';
+      $('round-truth').textContent = isHost
+        ? 'El temps s’ha acabat. Pots iniciar la ronda següent quan vulguis.'
+        : 'El temps s’ha acabat. Espera que el creador iniciï la ronda següent.';
     } else {
       show('advance-round', false);
       $('round-truth').textContent = '';
@@ -425,7 +431,9 @@
   }
 
   function formatTime(ms) {
-    const sec = Math.max(0, Math.floor(ms / 1000));
+    // Arrodonim cap amunt perquè no es mostri 00:00 fins que el termini
+    // hagi expirat realment (amb floor apareixia fins a 999 ms abans).
+    const sec = Math.max(0, Math.ceil(ms / 1000));
     const h = Math.floor(sec / 3600);
     const m = Math.floor((sec % 3600) / 60);
     const s = sec % 60;
@@ -436,19 +444,36 @@
 
   function startTimer() {
     if (timerHandle) clearInterval(timerHandle);
-    timerHandle = setInterval(() => {
+
+    const tick = () => {
       if (!state || !room || room.status !== 'active') return;
       const round = state.rounds.find(x => x.round_number === room.current_round);
       if (!round) return;
 
-      const before = $('timer').textContent;
       const remaining = new Date(round.ends_at).getTime() - Date.now();
       $('timer').textContent = remaining <= 0 ? '00:00' : formatTime(remaining);
 
-      if (remaining <= 0 && before !== '00:00') {
-        loadState().catch(console.error);
+      if (remaining <= 0) {
+        // Actualitza immediatament els controls: el botó de la ronda següent
+        // no ha de dependre d'una recàrrega manual ni del text del comptador.
+        updateRoundControls(round, state.players, state.subs);
+
+        // Un cop per ronda, refresca les dades de Supabase. Aquesta crida també
+        // activa scheduleExpiredRoundResults() i la consulta de la població real.
+        if (!expiredRoundRefreshes.has(round.id)) {
+          expiredRoundRefreshes.add(round.id);
+          loadState().catch(error => {
+            expiredRoundRefreshes.delete(round.id);
+            console.error('No s’ha pogut actualitzar l’estat en acabar la ronda:', error);
+          });
+        }
       }
-    }, 1000);
+    };
+
+    // Executa el primer tick immediatament, també si el jugador entra quan
+    // la ronda ja ha acabat. Després actualitza el comptador cada segon.
+    tick();
+    timerHandle = setInterval(tick, 1000);
   }
 
   function subscribe() {
